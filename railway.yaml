@@ -1,0 +1,11 @@
+name: gmail-ai-assistant
+
+build:
+  builder: NIXPACKS
+
+deploy:
+  startCommand: python -m src.gmail_ai_assistant.main
+  healthcheckPath: /health
+  healthcheckTimeout: 300
+  restartPolicy:
+    maxRetries: 3
