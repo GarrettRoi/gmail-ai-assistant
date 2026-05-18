@@ -1,114 +1,45 @@
-"""Gmail AI Assistant - Main Application Entry Point
+"""Gmail AI Assistant - Main Application Entry Point (Department Deployment)
 
-Intelligent Gmail inbox management with voice analysis, priority contacts, 
-and workspace-aware context for AI-powered email handling.
+Intelligent Gmail inbox management with department-scoped database storage.
 """
 
 import os
 import asyncio
 from typing import Optional
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from gmail_ai_assistant.services.gmail_service import GmailService
-from gmail_ai_assistant.services.voice_analyzer import VoiceAnalyzer
-from gmail_ai_assistant.services.context_manager import ContextManager
-from gmail_ai_assistant.services.priority_manager import PriorityManager
-from gmail_ai_assistant.services.draft_generator import DraftGenerator
-from gmail_ai_assistant.services.cron_scheduler import CronScheduler
-from gmail_ai_assistant.api.routes import router
-from gmail_ai_assistant.mcp.server import MCPServer
-
-# Load configuration
 from gmail_ai_assistant.config import settings
-
-# Global service instances
-gmail_service: Optional[GmailService] = None
-voice_analyzer: Optional[VoiceAnalyzer] = None
-context_manager: Optional[ContextManager] = None
-priority_manager: Optional[PriorityManager] = None
-draft_generator: Optional[DraftGenerator] = None
-cron_scheduler: Optional[CronScheduler] = None
-mcp_server: Optional[MCPServer] = None
-
+from gmail_ai_assistant.db.database import init_db, get_db, async_engine
+from gmail_ai_assistant.api.routes import router as api_router
+from gmail_ai_assistant.mcp.server import mcp_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Application lifespan manager - handles startup and shutdown"""
-    global gmail_service, voice_analyzer, context_manager
-    global priority_manager, draft_generator, cron_scheduler, mcp_server
-    
+    """Application lifespan handler - startup and shutdown"""
     # Startup
-    print("🚀 Starting Gmail AI Assistant...")
+    print(f"\n[Startup] Initializing {settings.APP_NAME}")
+    print(f"[Config] Department: {settings.DEPARTMENT_NAME} ({settings.DEPARTMENT_ID})")
+    print(f"[Config] Environment: {settings.ENVIRONMENT}")
     
-    # Initialize services
-    gmail_service = GmailService(
-        credentials_path=settings.GMAIL_CREDENTIALS_PATH,
-        token_path=settings.GMAIL_TOKEN_PATH
-    )
+    # Initialize database
+    await init_db()
     
-    voice_analyzer = VoiceAnalyzer(
-        openai_api_key=settings.OPENAI_API_KEY
-    )
-    
-    context_manager = ContextManager(
-        context_file_path=settings.CONTEXT_FILE_PATH
-    )
-    
-    priority_manager = PriorityManager(
-        config_path=settings.PRIORITY_CONFIG_PATH
-    )
-    
-    draft_generator = DraftGenerator(
-        voice_analyzer=voice_analyzer,
-        context_manager=context_manager,
-        priority_manager=priority_manager
-    )
-    
-    # Initialize and start MCP server
-    mcp_server = MCPServer(
-        gmail_service=gmail_service,
-        voice_analyzer=voice_analyzer,
-        context_manager=context_manager,
-        priority_manager=priority_manager,
-        draft_generator=draft_generator
-    )
-    
-    # Initialize cron scheduler
-    cron_scheduler = CronScheduler(
-        gmail_service=gmail_service,
-        voice_analyzer=voice_analyzer,
-        draft_generator=draft_generator,
-        priority_manager=priority_manager
-    )
-    
-    # Load persisted state
-    await context_manager.load()
-    priority_manager.load()
-    voice_analyzer.load_voice_profile()
-    
-    # Start cron scheduler
-    cron_scheduler.start()
-    
-    # Run daily voice analysis of sent emails
-    asyncio.create_task(voice_analyzer.schedule_daily_analysis(gmail_service))
-    
-    print("✅ Gmail AI Assistant is ready!")
-    
+    print("[Startup] Ready\n")
     yield
     
     # Shutdown
-    print("👋 Shutting down...")
-    cron_scheduler.stop()
-    await context_manager.save()
-
+    print("\n[Shutdown] Cleaning up...")
+    await async_engine.dispose()
+    print("[Shutdown] Complete")
 
 # Create FastAPI app
 app = FastAPI(
-    title="Gmail AI Assistant",
-    description="AI-powered Gmail inbox management with voice analysis and context awareness",
-    version="1.0.0",
+    title=f"Gmail AI Assistant - {settings.DEPARTMENT_NAME}",
+    description="AI-powered Gmail management with department isolation",
+    version="2.0.0",
     lifespan=lifespan
 )
 
@@ -121,85 +52,58 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include API routes
-app.include_router(router, prefix="/api/v1")
-
-
-@app.get("/")
-async def root():
-    return {
-        "service": "Gmail AI Assistant",
-        "version": "1.0.0",
-        "status": "running",
-        "docs": "/docs",
-        "mcp_endpoint": "/mcp/sse",
-        "openai_compliant": True
-    }
-
+# Include routes
+app.include_router(api_router, prefix="/api/v1")
+app.include_router(mcp_router, prefix="/mcp")
 
 @app.get("/health")
 async def health_check():
-    """Health check endpoint for Railway/Lambda"""
+    """Health check endpoint"""
     return {
         "status": "healthy",
-        "services": {
-            "gmail": gmail_service is not None,
-            "voice_analyzer": voice_analyzer is not None,
-            "context_manager": context_manager is not None,
-            "priority_manager": priority_manager is not None,
-            "draft_generator": draft_generator is not None,
-            "cron_scheduler": cron_scheduler is not None,
-            "mcp_server": mcp_server is not None
-        }
+        "department_id": settings.DEPARTMENT_ID,
+        "department_name": settings.DEPARTMENT_NAME,
+        "environment": settings.ENVIRONMENT,
+        "version": "2.0.0"
     }
 
+@app.get("/")
+async def root():
+    """Root endpoint with department info"""
+    return {
+        "app": settings.APP_NAME,
+        "department": settings.DEPARTMENT_NAME,
+        "department_id": settings.DEPARTMENT_ID,
+        "docs": "/docs",
+        "health": "/health",
+        "mcp_sse": "/mcp/sse",
+        "mcp_message": "/mcp/message"
+    }
 
-# Get service instances (for dependency injection)
-def get_gmail_service() -> GmailService:
-    if gmail_service is None:
-        raise HTTPException(status_code=503, detail="Gmail service not initialized")
-    return gmail_service
+@app.get("/department/info")
+async def department_info():
+    """Get current department configuration"""
+    return {
+        "id": settings.DEPARTMENT_ID,
+        "name": settings.DEPARTMENT_NAME,
+        "rate_limit": settings.RATE_LIMIT_REQUESTS,
+        "max_concurrent": settings.MAX_CONCURRENT_GMAIL_OPS
+    }
 
+# Rate limiting middleware
+@app.middleware("http")
+async def add_dept_header(request: Request, call_next):
+    """Add department header to all responses"""
+    response = await call_next(request)
+    response.headers["X-Department-ID"] = settings.DEPARTMENT_ID
+    response.headers["X-Department-Name"] = settings.DEPARTMENT_NAME
+    return response
 
-def get_voice_analyzer() -> VoiceAnalyzer:
-    if voice_analyzer is None:
-        raise HTTPException(status_code=503, detail="Voice analyzer not initialized")
-    return voice_analyzer
-
-
-def get_context_manager() -> ContextManager:
-    if context_manager is None:
-        raise HTTPException(status_code=503, detail="Context manager not initialized")
-    return context_manager
-
-
-def get_priority_manager() -> PriorityManager:
-    if priority_manager is None:
-        raise HTTPException(status_code=503, detail="Priority manager not initialized")
-    return priority_manager
-
-
-def get_draft_generator() -> DraftGenerator:
-    if draft_generator is None:
-        raise HTTPException(status_code=503, detail="Draft generator not initialized")
-    return draft_generator
-
-
-def get_cron_scheduler() -> CronScheduler:
-    if cron_scheduler is None:
-        raise HTTPException(status_code=503, detail="Cron scheduler not initialized")
-    return cron_scheduler
-
-
-# For Railway deployment (main entry point)
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
-
-
-# For AWS Lambda deployment (handler)
-def lambda_handler(event, context):
-    """AWS Lambda handler"""
-    from mangum import Mangum
-    handler = Mangum(app)
-    return handler(event, context)
+    uvicorn.run(
+        "main:app",
+        host=settings.HOST,
+        port=settings.PORT,
+        reload=settings.DEBUG
+    )

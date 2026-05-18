@@ -1,3 +1,20 @@
+# Gmail AI Assistant - Production Ready
+
+AI-powered Gmail management with department-scoped deployment.
+
+## Quick Deploy
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for full instructions.
+
+```bash
+# Deploy for Sales department
+railway init --name gmail-ai-sales
+railway add --database postgresql
+railway variables --set DEPARTMENT_ID=sales --set DEPARTMENT_NAME="Sales Team"
+railway variables --set OPENAI_API_KEY=sk-...
+railway up
+```
+
 # Gmail AI Assistant
 
 An intelligent Gmail inbox manager with **AI-powered voice analysis**, **priority contact management**, and **workspace-aware context**. Designed to help AI assistants (and humans!) manage email communications effectively.

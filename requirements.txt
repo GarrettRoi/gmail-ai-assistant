@@ -4,6 +4,11 @@ uvicorn[standard]>=0.30.0
 pydantic>=2.8.0
 pydantic-settings>=2.3.0
 
+# Database + ORM
+sqlalchemy>=2.0.0
+asyncpg>=0.29.0
+alembic>=1.13.0
+
 # Gmail API
 google-auth>=2.32.0
 google-auth-oauthlib>=1.2.0
@@ -26,3 +31,7 @@ python-dotenv>=1.0.0
 
 # AWS Lambda (optional)
 mangum>=0.19.0
+
+# Production extras
+psycopg2-binary>=2.9.9  # PostgreSQL adapter (fallback)
+gunicorn>=21.2.0  # Production WSGI server
